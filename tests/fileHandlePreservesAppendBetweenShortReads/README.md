@@ -1,26 +1,39 @@
 # Short-read regression
 
-The BuildTestEmbedded utilization work found that an overlapping URL spool drain could return
-201 callbacks for 200 physical lines, or 200 callbacks with a line replaced. The mechanism is in
-`JvmFileHandle.protectedRead`: after a short OS read, a producer can append before the next OS
-read. Reusing `arrayOffset` overwrites the earlier bytes; the destination must advance by
-`bytesRead`.
+After a short OS read, a producer can append before the next OS read in
+`JvmFileHandle.protectedRead`. Reusing `arrayOffset` overwrites earlier bytes;
+the destination must advance by `bytesRead`.
 
-Run this one test using the lane's host-wide slot wrapper:
+Run the focused regressions against the complete checked-out JVM module:
 
-```
-tb.sh /absolute/path/to/okio --test fileHandlePreservesAppendBetweenShortReads
+```sh
+scripts/test.bash --test fileHandlePreservesAppendBetweenShortReads
 ```
 
-The script compiles the checked-out `JvmFileHandle.kt` against published Okio 3.4.0, then makes a
-local copy of that jar with only the compiled `JvmFileHandle.class` replaced. This tests the source
-correction against the exact dependency version used by the consumer. It does not publish a jar,
-modify dependency caches, or run the multiplatform suite. All generated files stay under ignored
-`build/short-read/`.
+The ordinary JVM task also includes both regressions:
 
-`ShortReadRegression` adds a callback immediately after the real `RandomAccessFile.read` call.
-The callback appends to the real file, without altering the byte array, read result, requested
-length, or offsets. It forces two successive short-read/append boundaries and verifies public
-`FileHandle` array reads with a nonzero destination offset, appending to an existing `Buffer`, and
-buffered sources with a nonzero file offset. It also checks physical file contents, EOF, source
-position, and exactly two callback executions. No test uses reflection or changes member visibility.
+```sh
+./gradlew -Dkjs=false -Dknative=false -Dkwasm=false :okio:jvmTest
+```
+
+`FileHandleConcurrentAppendTest` uses only the public `FileSystem` and `FileHandle`
+API. Four real temporary files each have one appender and four independent readers,
+with 10,000 operations per caller. Every reported byte must match its file position,
+and bytes outside the destination range must remain unchanged. There are no sleeps,
+artificial load, or scheduling callbacks in this test.
+
+`ShortReadRegression` is a supplementary deterministic diagnostic, run by the
+`:okio:shortReadRegression` dependency of `:okio:jvmTest` in a separate JVM.
+Its agent forces the schedule through implementation internals: it inserts an
+append callback immediately after the actual `RandomAccessFile.read` call in
+`JvmFileHandle.protectedRead`. It does not alter the read result, destination,
+requested length, or offsets. This diagnostic depends on that implementation shape
+and its read-loop behavior; it is not a public-API-only test. Instrumentation never
+runs in the JVM executing the ordinary public-API tests.
+
+The diagnostic preserves its three cases: a nonzero array destination offset,
+appending to an existing `Buffer`, and a buffered source at a nonzero file offset.
+It also checks physical file contents, EOF, source position, and two forced appends.
+Gradle compiles it against the current module jar, not a published Okio jar or a
+class replacement. Generated classes, agent jar, and reports remain under ignored
+build directories. The focused command uses the same Gradle tasks as the normal run.

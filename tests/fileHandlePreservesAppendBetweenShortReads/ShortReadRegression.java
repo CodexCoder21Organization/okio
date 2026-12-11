@@ -20,7 +20,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** Forces appends between real OS reads, then asserts only public FileHandle operations. */
+/** Forces an internal read schedule; verifies results through public FileHandle operations. */
 public final class ShortReadRegression {
   private static final ArrayDeque<Runnable> appends = new ArrayDeque<>();
   private static int callbacks;
@@ -67,7 +67,7 @@ public final class ShortReadRegression {
   private static void appendLater(java.nio.file.Path file, String text) {
     appends.addLast(() -> {
       try {
-        Files.writeString(file, text, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+        Files.write(file, text.getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
       } catch (java.io.IOException failure) {
         throw new java.io.UncheckedIOException(failure);
       }
@@ -81,7 +81,7 @@ public final class ShortReadRegression {
     try {
       // Sequential on purpose: each case forces appends during the read it is verifying.
       for (String mode : Arrays.asList("array-offset", "buffer-tail", "source-offset")) {
-        Files.writeString(file, "xxprefix", StandardCharsets.UTF_8);
+        Files.write(file, "xxprefix".getBytes(StandardCharsets.UTF_8));
         callbacks = 0;
         appendLater(file, "tail");
         appendLater(file, "end");
@@ -94,7 +94,9 @@ public final class ShortReadRegression {
             if (count != 13) failures.add(mode + ": expected byte count 13, actual " + count);
             actual = new String(destination, StandardCharsets.UTF_8);
             // Construct the suffix from the unchanged destination capacity, not returned count.
-            String expected = "---prefixtailend" + "-".repeat(25 - 3 - 13);
+            char[] suffix = new char[25 - 3 - 13];
+            Arrays.fill(suffix, '-');
+            String expected = "---prefixtailend" + new String(suffix);
             if (!expected.equals(actual)) failures.add(mode + ": expected '" + expected + "', actual '" + actual + "'");
             if (handle.read(15L, destination, 0, 1) != -1) failures.add(mode + ": reading physical EOF must return -1");
           } else if (mode.equals("buffer-tail")) {
@@ -112,7 +114,7 @@ public final class ShortReadRegression {
           }
         }
         if (callbacks != 2 || !appends.isEmpty()) failures.add(mode + ": expected two forced appends, actual " + callbacks);
-        if (!"xxprefixtailend".equals(Files.readString(file))) {
+        if (!"xxprefixtailend".equals(new String(Files.readAllBytes(file), StandardCharsets.UTF_8))) {
           failures.add(mode + ": physical file differs from the completed producer writes");
         }
         System.out.println("SCENARIO " + mode + ": callbacks=" + callbacks + ", actual='" + actual + "'");
