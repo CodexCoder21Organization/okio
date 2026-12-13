@@ -18,6 +18,7 @@ package okio
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.Random
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import okio.ByteString.Companion.of
@@ -152,12 +153,37 @@ class AsyncTimeoutTest {
 
   @Test
   fun reEnterAfterTimeout() {
+    val timeout = object : AsyncTimeout() {
+      val exits = FutureTask {
+        val first = exit()
+        enter()
+        first to exit()
+      }
+
+      override fun timedOut() {
+        // Reenter and exit before the shared watchdog can fire the second timeout.
+        timedOut.add(this)
+        exits.run()
+      }
+    }
+    timeout.timeout(1, TimeUnit.MILLISECONDS)
+    timeout.enter()
+    val (first, second) = timeout.exits.get(1, TimeUnit.SECONDS)
+    Assert.assertSame(timeout, timedOut.remove())
+    assertTrue(first)
+    assertFalse(second)
+    assertTimedOut()
+  }
+
+  @Test
+  fun reEnterAfterTimeoutCanTimeOutAgain() {
     a.timeout(1, TimeUnit.MILLISECONDS)
-    a.enter()
-    Assert.assertSame(a, timedOut.take())
-    assertTrue(a.exit())
-    a.enter()
-    assertFalse(a.exit())
+    repeat(2) {
+      a.enter()
+      Assert.assertSame(a, timedOut.poll(1, TimeUnit.SECONDS))
+      assertTrue(a.exit())
+    }
+    assertTimedOut()
   }
 
   @Test
