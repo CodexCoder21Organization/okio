@@ -29,8 +29,19 @@ class WorkflowActionPolicyTest(unittest.TestCase):
                         'mkdocs build', '.buildscript/restore_v1_docs.sh'):
             self.assertIn(command, workflow)
         self.assertEqual(2, workflow.count("if: github.repository == 'lysine-dev/okio' && github.ref == 'refs/heads/main'"))
-        self.assertIn('os: [ macos-14, ubuntu-latest, windows-latest ]', workflow)
+        self.assertIn('os: [ macos-26, ubuntu-latest, windows-latest ]', workflow)
         self.assertIn('needs: [jvm, all-platforms, emulator]', workflow)
+
+    def test_jvm_job_installs_the_requested_test_jdk_before_the_build_jdk(self):
+        workflow = (pathlib.Path(__file__).resolve().parents[1] / '.github/workflows/build.yml').read_text()
+        job = workflow.split('  jvm:\n', 1)[1].split('  emulator:\n', 1)[0]
+        self.assertIn('java-version:\n          - 8\n          - 11\n          - 17\n          - latest', job)
+        self.assertIn("if: matrix.java-version != 'latest'", job)
+        self.assertIn('java-version: ${{ matrix.java-version }}', job)
+        self.assertLess(job.index('id: test-jdk'), job.index('id: build-jdk'))
+        self.assertIn('java-version-file: .github/workflows/.java-version', job)
+        self.assertIn('TEST_JAVA_HOME: ${{ steps.test-jdk.outputs.path || steps.build-jdk.outputs.path }}', job)
+        self.assertIn('-Porg.gradle.java.installations.fromEnv=TEST_JAVA_HOME', job)
 
 
 if __name__ == '__main__':
