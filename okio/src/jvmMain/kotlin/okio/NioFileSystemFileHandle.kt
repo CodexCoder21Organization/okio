@@ -81,7 +81,13 @@ internal class NioFileSystemFileHandle(
   ) {
     fileChannel.position(fileOffset)
     val byteBuffer = ByteBuffer.wrap(array, arrayOffset, byteCount)
-    fileChannel.write(byteBuffer)
+    while (byteBuffer.hasRemaining()) {
+      val remaining = byteBuffer.remaining()
+      if (fileChannel.write(byteBuffer) == 0) {
+        val offset = fileOffset + (byteCount - remaining)
+        throw IOException("No bytes written at offset $offset with $remaining of $byteCount bytes remaining")
+      }
+    }
   }
 
   @Synchronized

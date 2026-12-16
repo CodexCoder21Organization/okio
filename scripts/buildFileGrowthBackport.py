@@ -18,7 +18,7 @@ JAR_SHA256 = '3c4ceee561cdaa08f28214b911d5201b7d8ba540c647745e8ff93eebcccabd07'
 POM_SHA256 = '41bc94abe6e90d5629cc5375aa1af66aad91cdd1084d9e4fce97d71509449c97'
 SOURCE_SHA256 = {
     'JvmFileHandle': 'afc39e06ed887baa383e6f04cd019d9c9f7e837a5f4174a06f33a8d2eb61a6bd',
-    'NioFileSystemFileHandle': '9c5b8631d3ac79e314491acbf61a12933c2364f0df264f067f0ea9c64a944022',
+    'NioFileSystemFileHandle': 'f465bd1b114ccb196cc85aaf15a83b8d5d279836adc9023a28fe5ce922f1585d',
 }
 MANIFEST = 'META-INF/MANIFEST.MF'
 

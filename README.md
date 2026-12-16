@@ -14,6 +14,8 @@ Compatible 3.4.0 JVM artifact
 The fork builds `com.squareup.okio:okio-jvm:3.4.0.4` for consumers retaining
 the 3.4.0 API. On the JVM, growing a file with `FileHandle.resize` preserves
 its contents and fills the new space with zeros using bounded memory.
+The NIO adapter completes partial writes and reports an I/O error with the
+offset if the channel stops accepting bytes.
 The artifact also includes the short-read, nullable-result and concurrent
 NIO directory creation corrections. With `mustCreate = false`, creation succeeds
 if another caller creates the directory first. A file at the target or any
