@@ -435,10 +435,19 @@ private fun TestExecutor.runPipeTransfer(
   try {
     runSide(foregroundEnd, foreground)
   } finally {
-    // An interrupted pipe operation leaves this thread interrupted. Join before restoring it.
-    val interrupted = firstFailure.get() != null && Thread.interrupted()
+    // During failure cleanup, finish the worker before restoring the interrupt flag.
+    var interrupted = firstFailure.get() != null && Thread.interrupted()
     try {
-      task.get()
+      while (true) {
+        try {
+          task.get()
+          break
+        } catch (e: InterruptedException) {
+          val first = firstFailure.get() ?: throw e
+          if (first !== e) first.addSuppressed(e)
+          interrupted = true
+        }
+      }
     } finally {
       if (interrupted) Thread.currentThread().interrupt()
     }
