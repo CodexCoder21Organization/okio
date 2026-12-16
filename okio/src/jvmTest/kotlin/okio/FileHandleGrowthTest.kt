@@ -44,7 +44,12 @@ private fun checkFileGrowth(adapter: String) {
     val log = File(directory, "result")
     val process = ProcessBuilder(
       File(System.getProperty("java.home"), "bin/java").path,
-      "-Xmx16m", "-cp", classpath, FileGrowth::class.java.name, adapter, file.path,
+      "-Xmx16m",
+      "-cp",
+      classpath,
+      FileGrowth::class.java.name,
+      adapter,
+      file.path,
     ).redirectErrorStream(true).redirectOutput(log).start()
     try {
       assertTrue(process.waitFor(30, TimeUnit.SECONDS), "File growth did not finish for $adapter")
