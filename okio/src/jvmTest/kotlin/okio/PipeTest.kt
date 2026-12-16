@@ -19,6 +19,7 @@ import app.cash.burst.InterceptTest
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.Random
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -187,7 +188,7 @@ class PipeTest {
 
   private fun checkSinkWriteFailsByClosedReader(waitForClose: Boolean) {
     val pipe = Pipe(3L)
-    val start = startTimerAndScheduleClose(waitForClose) {
+    val (start, close) = startTimerAndScheduleClose(waitForClose) {
       pipe.source.close()
     }
     try {
@@ -197,6 +198,7 @@ class PipeTest {
       assertEquals("source is closed", expected.message)
       assertElapsed(1000.0, start)
     }
+    close.get()
   }
 
   @Test
@@ -300,13 +302,14 @@ class PipeTest {
 
   private fun checkSourceReadUnblockedByClosedSink(waitForClose: Boolean) {
     val pipe = Pipe(3L)
-    val start = startTimerAndScheduleClose(waitForClose) {
+    val (start, close) = startTimerAndScheduleClose(waitForClose) {
       pipe.sink.close()
     }
     val readBuffer = Buffer()
     assertEquals(-1, pipe.source.read(readBuffer, Long.MAX_VALUE))
     assertEquals(0, readBuffer.size)
     assertElapsed(1000.0, start)
+    close.get()
   }
 
   /**
@@ -365,18 +368,25 @@ class PipeTest {
     writer.get()
   }
 
-  private fun startTimerAndScheduleClose(waitForClose: Boolean, close: () -> Unit): Double {
+  private fun startTimerAndScheduleClose(
+    waitForClose: Boolean,
+    close: () -> Unit,
+  ): Pair<Double, ScheduledFuture<Unit>> {
     val start = now()
-    scheduleClose(waitForClose, close)
-    return start
+    val future = scheduleClose(waitForClose, close)
+    return start to future
   }
 
-  private fun scheduleClose(waitForClose: Boolean, close: () -> Unit) {
+  private fun scheduleClose(
+    waitForClose: Boolean,
+    close: () -> Unit,
+  ): ScheduledFuture<Unit> {
     val future = executorService.schedule(1000.milliseconds, close)
     if (waitForClose) {
       // Hold the calling thread at submission until the real scheduled close has completed.
       future.get(5, TimeUnit.SECONDS)
     }
+    return future
   }
 
   /** Returns the nanotime in milliseconds as a double for measuring timeouts. */
