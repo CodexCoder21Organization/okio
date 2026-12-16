@@ -18,8 +18,9 @@ compiler="$(coursier fetch --classpath -r https://kotlin.directory \
   org.jetbrains.kotlin:kotlin-compiler-embeddable:1.8.22)"
 java -Xmx128m -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -no-stdlib -no-reflect -jvm-target 1.8 -cp "$jar:$dependencies" -d "$scratch/classes" \
-  "$tests/FileHandleGrowthTest.kt" "$tests/FileHandleConcurrentAppendTest.kt"
+  "$tests/FileHandleGrowthTest.kt" "$tests/FileHandleConcurrentAppendTest.kt" \
+  "$tests/WriteLimitedNioFileSystem.kt" "$tests/NioFileHandleWriteProgressTest.kt"
 java -Xmx128m -cp "$scratch/classes:$jar:$dependencies" \
   org.junit.platform.console.ConsoleLauncher execute --fail-if-no-tests \
   --select-class okio.FileHandleGrowthTest --select-class okio.FileHandleConcurrentAppendTest \
-  --reports-dir "$reports" --disable-banner 2>&1 | tee "$reports/console.log"
+  --select-class okio.NioFileHandleWriteProgressTest --reports-dir "$reports" --disable-banner 2>&1 | tee "$reports/console.log"
