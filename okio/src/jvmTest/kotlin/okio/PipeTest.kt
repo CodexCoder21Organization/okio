@@ -426,7 +426,8 @@ private fun TestExecutor.runPipeTransfer(
       if (firstFailure.compareAndSet(null, failure)) {
         endpoint.use { throw failure }
       }
-      firstFailure.get().addSuppressed(failure)
+      val first = firstFailure.get()
+      if (first !== failure) first.addSuppressed(failure)
     }
   }
 
@@ -435,7 +436,7 @@ private fun TestExecutor.runPipeTransfer(
     runSide(foregroundEnd, foreground)
   } finally {
     // An interrupted pipe operation leaves this thread interrupted. Join before restoring it.
-    val interrupted = Thread.interrupted()
+    val interrupted = firstFailure.get() != null && Thread.interrupted()
     try {
       task.get()
     } finally {
