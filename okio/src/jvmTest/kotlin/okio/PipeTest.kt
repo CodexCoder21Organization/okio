@@ -22,6 +22,7 @@ import java.util.Random
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import okio.ByteString.Companion.decodeHex
 import okio.HashingSink.Companion.sha1
@@ -151,29 +152,32 @@ class PipeTest {
     val pipe = Pipe(3L)
     val position = AtomicInteger()
 
-    val reader = executorService.submit {
-      val buffer = Buffer()
-      Thread.sleep(1000L)
-      position.set(1)
-      assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
-      assertEquals("abc", buffer.readUtf8())
-      Thread.sleep(1000L)
-      position.set(2)
-      assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
-      assertEquals("def", buffer.readUtf8())
-      Thread.sleep(1000L)
-      position.set(3)
-      assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
-      assertEquals("ghi", buffer.readUtf8())
-      Thread.sleep(1000L)
-      position.set(4)
-      assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
-      assertEquals("jkl", buffer.readUtf8())
+    executorService.runPipeTransfer(
+      workerEnd = pipe.source,
+      foregroundEnd = pipe.sink,
+      worker = {
+        val buffer = Buffer()
+        Thread.sleep(1000L)
+        position.set(1)
+        assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
+        assertEquals("abc", buffer.readUtf8())
+        Thread.sleep(1000L)
+        position.set(2)
+        assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
+        assertEquals("def", buffer.readUtf8())
+        Thread.sleep(1000L)
+        position.set(3)
+        assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
+        assertEquals("ghi", buffer.readUtf8())
+        Thread.sleep(1000L)
+        position.set(4)
+        assertEquals(3, pipe.source.read(buffer, Long.MAX_VALUE))
+        assertEquals("jkl", buffer.readUtf8())
+      },
+    ) {
+      pipe.sink.write(Buffer().writeUtf8("abcdefghijkl"), 12)
+      assertEquals(3, position.get())
     }
-
-    pipe.sink.write(Buffer().writeUtf8("abcdefghijkl"), 12)
-    assertEquals(3, position.get())
-    reader.get()
   }
 
   @Test
@@ -334,38 +338,41 @@ class PipeTest {
     val pipe = Pipe(100L)
     val position = AtomicInteger()
 
-    val writer = executorService.submit {
-      Thread.sleep(1000L)
-      position.set(1)
-      pipe.sink.write(Buffer().writeUtf8("abc"), 3)
-      Thread.sleep(1000L)
-      position.set(2)
-      pipe.sink.write(Buffer().writeUtf8("def"), 3)
-      Thread.sleep(1000L)
-      position.set(3)
-      pipe.sink.write(Buffer().writeUtf8("ghi"), 3)
-      Thread.sleep(1000L)
-      position.set(4)
-      pipe.sink.write(Buffer().writeUtf8("jkl"), 3)
+    executorService.runPipeTransfer(
+      workerEnd = pipe.sink,
+      foregroundEnd = pipe.source,
+      worker = {
+        Thread.sleep(1000L)
+        position.set(1)
+        pipe.sink.write(Buffer().writeUtf8("abc"), 3)
+        Thread.sleep(1000L)
+        position.set(2)
+        pipe.sink.write(Buffer().writeUtf8("def"), 3)
+        Thread.sleep(1000L)
+        position.set(3)
+        pipe.sink.write(Buffer().writeUtf8("ghi"), 3)
+        Thread.sleep(1000L)
+        position.set(4)
+        pipe.sink.write(Buffer().writeUtf8("jkl"), 3)
+      },
+    ) {
+      val readBuffer = Buffer()
+      assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
+      assertEquals("abc", readBuffer.readUtf8())
+      assertEquals(1, position.get())
+
+      assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
+      assertEquals("def", readBuffer.readUtf8())
+      assertEquals(2, position.get())
+
+      assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
+      assertEquals("ghi", readBuffer.readUtf8())
+      assertEquals(3, position.get())
+
+      assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
+      assertEquals("jkl", readBuffer.readUtf8())
+      assertEquals(4, position.get())
     }
-
-    val readBuffer = Buffer()
-    assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
-    assertEquals("abc", readBuffer.readUtf8())
-    assertEquals(1, position.get())
-
-    assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
-    assertEquals("def", readBuffer.readUtf8())
-    assertEquals(2, position.get())
-
-    assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
-    assertEquals("ghi", readBuffer.readUtf8())
-    assertEquals(3, position.get())
-
-    assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
-    assertEquals("jkl", readBuffer.readUtf8())
-    assertEquals(4, position.get())
-    writer.get()
   }
 
   private fun startTimerAndScheduleClose(
@@ -400,5 +407,39 @@ class PipeTest {
    */
   private fun assertElapsed(duration: Double, start: Double) {
     assertEquals(duration, now() - start - 200.0, 250.0)
+  }
+}
+
+private fun TestExecutor.runPipeTransfer(
+  workerEnd: Closeable,
+  foregroundEnd: Closeable,
+  worker: () -> Unit,
+  foreground: () -> Unit,
+) {
+  val firstFailure = AtomicReference<Throwable>()
+
+  fun runSide(endpoint: Closeable, action: () -> Unit) {
+    try {
+      action()
+    } catch (failure: Throwable) {
+      // Record the cause before closing the endpoint wakes the other side.
+      if (firstFailure.compareAndSet(null, failure)) {
+        endpoint.use { throw failure }
+      }
+      firstFailure.get().addSuppressed(failure)
+    }
+  }
+
+  val task = submit { runSide(workerEnd, worker) }
+  try {
+    runSide(foregroundEnd, foreground)
+  } finally {
+    // An interrupted pipe operation leaves this thread interrupted. Join before restoring it.
+    val interrupted = Thread.interrupted()
+    try {
+      task.get()
+    } finally {
+      if (interrupted) Thread.currentThread().interrupt()
+    }
   }
 }
