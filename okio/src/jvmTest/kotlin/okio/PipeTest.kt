@@ -176,9 +176,17 @@ class PipeTest {
 
   @Test
   fun sinkWriteFailsByClosedReader() {
+    checkSinkWriteFailsByClosedReader(waitForClose = false)
+  }
+
+  @Test
+  fun sinkWriteCountsDelayWhenReaderClosesFirst() {
+    checkSinkWriteFailsByClosedReader(waitForClose = true)
+  }
+
+  private fun checkSinkWriteFailsByClosedReader(waitForClose: Boolean) {
     val pipe = Pipe(3L)
-    val start = now()
-    executorService.schedule(1000.milliseconds) {
+    val start = startTimerAndScheduleClose(waitForClose) {
       pipe.source.close()
     }
     try {
@@ -281,9 +289,17 @@ class PipeTest {
 
   @Test
   fun sourceReadUnblockedByClosedSink() {
+    checkSourceReadUnblockedByClosedSink(waitForClose = false)
+  }
+
+  @Test
+  fun sourceReadCountsDelayWhenSinkClosesFirst() {
+    checkSourceReadUnblockedByClosedSink(waitForClose = true)
+  }
+
+  private fun checkSourceReadUnblockedByClosedSink(waitForClose: Boolean) {
     val pipe = Pipe(3L)
-    val start = now()
-    executorService.schedule(1000.milliseconds) {
+    val start = startTimerAndScheduleClose(waitForClose) {
       pipe.sink.close()
     }
     val readBuffer = Buffer()
@@ -345,6 +361,20 @@ class PipeTest {
     assertEquals(3, pipe.source.read(readBuffer, Long.MAX_VALUE))
     assertEquals("jkl", readBuffer.readUtf8())
     assertEquals(4, position.get())
+  }
+
+  private fun startTimerAndScheduleClose(waitForClose: Boolean, close: () -> Unit): Double {
+    val start = now()
+    scheduleClose(waitForClose, close)
+    return start
+  }
+
+  private fun scheduleClose(waitForClose: Boolean, close: () -> Unit) {
+    val future = executorService.schedule(1000.milliseconds, close)
+    if (waitForClose) {
+      // Hold the calling thread at submission until the real scheduled close has completed.
+      future.get(5, TimeUnit.SECONDS)
+    }
   }
 
   /** Returns the nanotime in milliseconds as a double for measuring timeouts. */
