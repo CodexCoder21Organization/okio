@@ -177,10 +177,10 @@ class PipeTest {
   @Test
   fun sinkWriteFailsByClosedReader() {
     val pipe = Pipe(3L)
+    val start = now()
     executorService.schedule(1000.milliseconds) {
       pipe.source.close()
     }
-    val start = now()
     try {
       pipe.sink.write(Buffer().writeUtf8("abcdef"), 6)
       fail()
@@ -282,10 +282,10 @@ class PipeTest {
   @Test
   fun sourceReadUnblockedByClosedSink() {
     val pipe = Pipe(3L)
+    val start = now()
     executorService.schedule(1000.milliseconds) {
       pipe.sink.close()
     }
-    val start = now()
     val readBuffer = Buffer()
     assertEquals(-1, pipe.source.read(readBuffer, Long.MAX_VALUE))
     assertEquals(0, readBuffer.size)
