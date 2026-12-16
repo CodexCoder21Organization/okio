@@ -25,11 +25,19 @@ internal class JvmFileHandle(
   @Synchronized
   override fun protectedResize(size: Long) {
     val currentSize = size()
-    val delta = size - currentSize
-    if (delta > 0) {
-      protectedWrite(currentSize, ByteArray(delta.toInt()), 0, delta.toInt())
-    } else {
+    if (size <= currentSize) {
       randomAccessFile.setLength(size)
+      return
+    }
+
+    // setLength leaves new bytes undefined. Write zeros without allocating the entire extension.
+    var remaining = size - currentSize
+    val zeros = ByteArray(minOf(remaining, 8192L).toInt())
+    randomAccessFile.seek(currentSize)
+    while (remaining > 0L) {
+      val count = minOf(remaining, zeros.size.toLong()).toInt()
+      randomAccessFile.write(zeros, 0, count)
+      remaining -= count
     }
   }
 

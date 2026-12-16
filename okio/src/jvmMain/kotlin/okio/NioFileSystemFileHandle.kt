@@ -15,6 +15,7 @@
  */
 package okio
 
+import java.nio.Buffer as NioBuffer
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 
@@ -26,11 +27,22 @@ internal class NioFileSystemFileHandle(
   @Synchronized
   override fun protectedResize(size: Long) {
     val currentSize = size()
-    val delta = size - currentSize
-    if (delta > 0) {
-      protectedWrite(currentSize, ByteArray(delta.toInt()), 0, delta.toInt())
-    } else {
+    if (size <= currentSize) {
       fileChannel.truncate(size)
+      return
+    }
+
+    var remaining = size - currentSize
+    val zeros = ByteBuffer.allocate(minOf(remaining, 8192L).toInt())
+    // Use Buffer's position and limit methods for Java 8 compatibility.
+    val bounds: NioBuffer = zeros
+    fileChannel.position(currentSize)
+    while (remaining > 0L) {
+      bounds.position(0)
+      bounds.limit(minOf(remaining, bounds.capacity().toLong()).toInt())
+      val count = fileChannel.write(zeros)
+      if (count == 0) throw IOException("No bytes written growing file to $size bytes at ${size - remaining}")
+      remaining -= count
     }
   }
 

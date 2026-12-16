@@ -11,11 +11,13 @@ and ready to solve new problems.
 Compatible 3.4.0 JVM artifact
 ---------------------------
 
-The fork builds `com.squareup.okio:okio-jvm:3.4.0.3` for
-consumers retaining the 3.4.0 API. Version `3.4.0.3` retains the short-read and
-nullable-result corrections from `3.4.0.2` and corrects concurrent NIO directory
-creation. With `mustCreate = false`, another caller creating the same directory
-is successful; a file at the target or any other creation error still fails.
+The fork builds `com.squareup.okio:okio-jvm:3.4.0.4` for consumers retaining
+the 3.4.0 API. On the JVM, growing a file with `FileHandle.resize` preserves
+its contents and fills the new space with zeros using bounded memory.
+The artifact also includes the short-read, nullable-result and concurrent
+NIO directory creation corrections. With `mustCreate = false`, creation succeeds
+if another caller creates the directory first. A file at the target or any
+other creation error still fails.
 With `mustCreate = true`, an existing directory still fails. The fourth numeric
 segment sorts above `3.4.0` and below `3.5.0`, so ordinary dependency resolution
 selects it over transitive `3.4.0` requests. The compatible build produces only
@@ -26,27 +28,24 @@ The retained nullable correction allows `use`, `FileSystem.read`, and
 returns or throws. Consumers must rebuild after updating that correction because
 these functions are inline.
 
-Build and test the JAR and POM with Java, Python 3, and Coursier on PATH:
+Building and testing the JAR and POM requires a JDK with `javap`, Python 3,
+and Coursier on PATH.
 
 ```bash
 git fetch origin
 git rebase origin/main
-python3 scripts/buildNioDirectoryCreationBackport.py --output-directory /tmp/okio-directory-creation
-scripts/testNioDirectoryCreationBackport.bash /tmp/okio-directory-creation/okio-jvm-3.4.0.3.jar /tmp/okio-directory-results
+python3 scripts/buildFileGrowthBackport.py --output-directory /tmp/okio-growth
+scripts/testFileGrowthBackport.bash /tmp/okio-growth/okio-jvm-3.4.0.4.jar /tmp/okio-growth-results
+scripts/testNioDirectoryCreationBackport.bash /tmp/okio-growth/okio-jvm-3.4.0.4.jar /tmp/okio-directory-results
 ```
 
-The output directory must be absent or empty. The script starts with the
-checksum-verified `3.4.0.2` artifact and applies the directory correction to the
-3.4.0 source at `parent-3.4.0` (`a161b07fb1b459371458ae6d9508ec31df280428`).
-It replaces only the NIO adapter class, preserving unrelated classes, the original
-POM dependency versions, and the existing 3.4.0 error wording. These commands
-build and test locally without publishing. The owning native scenarios are
-`ConcurrentNioDirectoryCreationTest`, `ExistingNioDirectoryFailureTest`, and
-`ReplacedNioDirectoryCreationTest`; run
-the JVM suite with `./gradlew :okio:jvmTest`. The compatible runner executes those
-same scenarios with a 128 MiB heap and the historical must-create message spelling.
-The prior nullable build remains available in `scripts/buildNullableUseBackport.py`;
-its native regression is `UseNullableResultTest`.
+The output directory must be absent or empty. The builder verifies the checksums
+of the 3.4.0.3 JAR and POM and checks that both JVM file handles keep their
+binary interfaces. It preserves the POM dependencies and all other classes.
+The growth tests extend a file beyond a 16 MiB heap using both the system and
+NIO filesystem adapters. The commands also run the concurrent append and NIO
+directory tests locally without publishing. Run the JVM suite with
+`./gradlew :okio:jvmTest`.
 
 License
 --------
