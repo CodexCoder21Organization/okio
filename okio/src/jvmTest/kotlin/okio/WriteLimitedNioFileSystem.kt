@@ -1,5 +1,6 @@
 package okio
 
+import java.io.IOException
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -22,9 +23,10 @@ import java.nio.file.spi.FileSystemProvider
 internal class WriteLimitedNioFileSystem(
   maxBytesPerWrite: Int,
   writeBudget: Long = Long.MAX_VALUE,
+  exhaustedMessage: String? = null,
 ) : NioFileSystem() {
   private val delegate = FileSystems.getDefault()
-  private val provider = WriteLimitedProvider(maxBytesPerWrite, writeBudget)
+  private val provider = WriteLimitedProvider(maxBytesPerWrite, writeBudget, exhaustedMessage)
 
   override fun provider(): FileSystemProvider = provider
   override fun close() = Unit
@@ -47,6 +49,7 @@ internal class WriteLimitedNioFileSystem(
   private inner class WriteLimitedProvider(
     private val maxBytesPerWrite: Int,
     private val writeBudget: Long,
+    private val exhaustedMessage: String?,
   ) : FileSystemProvider() {
     private val real = delegate.provider()
 
@@ -56,7 +59,7 @@ internal class WriteLimitedNioFileSystem(
       vararg attrs: FileAttribute<*>,
     ): FileChannel {
       val channel = real.newFileChannel(unwrap(path), options, *attrs)
-      return WriteLimitedChannel(channel, maxBytesPerWrite, writeBudget)
+      return WriteLimitedChannel(channel, maxBytesPerWrite, writeBudget, exhaustedMessage)
     }
 
     private fun unwrap(path: NioPath) = (path as ProviderPath).real
@@ -95,6 +98,7 @@ private class WriteLimitedChannel(
   private val delegate: FileChannel,
   private val maxBytesPerWrite: Int,
   writeBudget: Long,
+  private val exhaustedMessage: String?,
 ) : FileChannel() {
   private var remainingBudget = writeBudget
 
@@ -103,7 +107,10 @@ private class WriteLimitedChannel(
 
   private inline fun writeUpToLimit(src: ByteBuffer, write: (ByteBuffer) -> Int): Int {
     val count = minOf(src.remaining().toLong(), maxBytesPerWrite.toLong(), remainingBudget).toInt()
-    if (count == 0) return 0
+    if (count == 0) {
+      if (exhaustedMessage != null) throw IOException(exhaustedMessage)
+      return 0
+    }
     val originalLimit = src.limit()
     val bounds: java.nio.Buffer = src
     bounds.limit(src.position() + count)

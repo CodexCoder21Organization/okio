@@ -52,6 +52,93 @@ class NioFileHandleWriteProgressTest {
             e
           }
           assertEquals("No bytes written growing file to 8209 bytes at 5", failure.message)
+          assertEquals(5L, writer.size())
+        }
+        fs.openReadOnly(path).use { reader ->
+          assertEquals(5L, reader.size())
+          assertContentEquals(prefix + byteArrayOf(0, 0), reader.source().buffer().use { it.readByteArray() })
+          assertEquals(-1, reader.read(5L, ByteArray(1), 0, 1))
+        }
+      }
+    }
+  }
+
+  @Test
+  fun stoppedGrowthAcrossIntBoundaryReportsLongTarget() {
+    val prefix = byteArrayOf(21, 42, 63)
+    // Start with a negative narrowed delta, then cover both sides of the target boundary and wrap to zero.
+    val targets = listOf(
+      prefix.size + (1L shl 31),
+      Int.MAX_VALUE.toLong() - 1L,
+      Int.MAX_VALUE.toLong(),
+      Int.MAX_VALUE.toLong() + 1L,
+      prefix.size + (1L shl 32),
+    )
+    for (size in targets) {
+      withFile(prefix) { file ->
+        WriteLimitedNioFileSystem(maxBytesPerWrite = 1_024, writeBudget = 2L).use { nio ->
+          val fs = nio.asOkioFileSystem()
+          val path = file.toOkioPath()
+          fs.openReadWrite(path, mustExist = true).use { writer ->
+            val failure = assertFailsWith<IOException> { writer.resize(size) }
+            assertEquals("No bytes written growing file to $size bytes at 5", failure.message)
+            assertEquals(5L, writer.size())
+          }
+          fs.openReadOnly(path).use { reader ->
+            assertEquals(5L, reader.size())
+            assertContentEquals(prefix + byteArrayOf(0, 0), reader.source().buffer().use { it.readByteArray() })
+            assertEquals(-1, reader.read(size - 1L, ByteArray(1), 0, 1))
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  fun zeroWriteBeforeGrowthPreservesOriginalFile() {
+    val prefix = byteArrayOf(21, 42, 63)
+    withFile(prefix) { file ->
+      WriteLimitedNioFileSystem(maxBytesPerWrite = 1_024, writeBudget = 0L).use { nio ->
+        val fs = nio.asOkioFileSystem()
+        val path = file.toOkioPath()
+        fs.openReadWrite(path, mustExist = true).use { writer ->
+          val failure = assertFailsWith<IOException> { writer.resize(8_209L) }
+          assertEquals("No bytes written growing file to 8209 bytes at 3", failure.message)
+          assertEquals(3L, writer.size())
+        }
+        fs.openReadOnly(path).use { reader ->
+          assertEquals(3L, reader.size())
+          assertContentEquals(prefix, reader.source().buffer().use { it.readByteArray() })
+          assertEquals(-1, reader.read(3L, ByteArray(1), 0, 1))
+        }
+      }
+    }
+  }
+
+  @Test
+  fun throwingGrowthPreservesOriginalAndAcceptedBytes() {
+    val prefix = byteArrayOf(21, 42, 63)
+    for (budget in listOf(0L, 2L, 8_192L)) {
+      val message = "File channel rejected a write after its $budget-byte budget was exhausted"
+      withFile(prefix) { file ->
+        WriteLimitedNioFileSystem(
+          maxBytesPerWrite = 1_024,
+          writeBudget = budget,
+          exhaustedMessage = message,
+        ).use { nio ->
+          val fs = nio.asOkioFileSystem()
+          val path = file.toOkioPath()
+          val expected = prefix.copyOf(prefix.size + budget.toInt())
+          fs.openReadWrite(path, mustExist = true).use { writer ->
+            val failure = assertFailsWith<IOException> { writer.resize(16_401L) }
+            assertEquals(message, failure.message)
+            assertEquals(expected.size.toLong(), writer.size())
+          }
+          fs.openReadOnly(path).use { reader ->
+            assertEquals(expected.size.toLong(), reader.size())
+            assertContentEquals(expected, reader.source().buffer().use { it.readByteArray() })
+            assertEquals(-1, reader.read(expected.size.toLong(), ByteArray(1), 0, 1))
+          }
         }
       }
     }
